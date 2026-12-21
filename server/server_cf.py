@@ -623,13 +623,26 @@ def _build_http_app():
         if not (IAS_CERT_PEM and IAS_KEY_PEM):
             return None
         import tempfile
-        ctx = ssl.create_default_context()
-        with tempfile.NamedTemporaryFile(suffix=".pem", delete=False) as cf, \
-             tempfile.NamedTemporaryFile(suffix=".key", delete=False) as kf:
-            cf.write(IAS_CERT_PEM.encode() if isinstance(IAS_CERT_PEM, str) else IAS_CERT_PEM)
-            kf.write(IAS_KEY_PEM.encode() if isinstance(IAS_KEY_PEM, str) else IAS_KEY_PEM)
-            ctx.load_cert_chain(cf.name, kf.name)
-        return ctx
+        cert_bytes = IAS_CERT_PEM.encode() if isinstance(IAS_CERT_PEM, str) else IAS_CERT_PEM
+        key_bytes  = IAS_KEY_PEM.encode()  if isinstance(IAS_KEY_PEM,  str) else IAS_KEY_PEM
+        # Write PEMs to disk and close them BEFORE SSL reads, so buffered writes
+        # don't race with load_cert_chain(). delete=False keeps them around.
+        cert_fd = tempfile.NamedTemporaryFile(suffix=".pem", delete=False)
+        key_fd  = tempfile.NamedTemporaryFile(suffix=".key", delete=False)
+        try:
+            cert_fd.write(cert_bytes); cert_fd.flush(); _os.fsync(cert_fd.fileno())
+            key_fd.write(key_bytes);   key_fd.flush();  _os.fsync(key_fd.fileno())
+        finally:
+            cert_fd.close(); key_fd.close()
+        try:
+            ctx = ssl.create_default_context()
+            ctx.load_cert_chain(cert_fd.name, key_fd.name)
+            log.info("OAuth proxy: loaded IAS mTLS cert chain (cert=%d B, key=%d B)",
+                     len(cert_bytes), len(key_bytes))
+            return ctx
+        except Exception as e:
+            log.error("OAuth proxy: failed to load IAS mTLS cert chain: %s — falling back to client_secret", e)
+            return None
 
     _ssl_ctx = _make_ssl_ctx()
 
@@ -746,7 +759,6 @@ def _build_http_app():
             ias_params = {
                 "grant_type": "authorization_code",
                 "client_id": IAS_CLIENT_ID,
-                "client_secret": IAS_CLIENT_SECRET,
                 "redirect_uri": f"{AVA_OAUTH_BASE}/oauth/callback",
                 "code": params.get("code", ""),
             }
@@ -756,11 +768,16 @@ def _build_http_app():
             ias_params = {
                 "grant_type": "refresh_token",
                 "client_id": IAS_CLIENT_ID,
-                "client_secret": IAS_CLIENT_SECRET,
                 "refresh_token": params.get("refresh_token", ""),
             }
         else:
             return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
+
+        # Auth with IAS: prefer mTLS when we actually loaded a cert chain (x509
+        # binding). Fall back to client_secret_post if the chain failed to load
+        # or there's no cert at all (legacy binding-secret bindings).
+        if _ssl_ctx is None:
+            ias_params["client_secret"] = IAS_CLIENT_SECRET
 
         status, body_json = await _proxy_ias_token(ias_params)
         log.info("OAuth /token grant=%s → IAS status=%d", grant_type, status)
