@@ -122,6 +122,27 @@ If you outgrow the manual flow, the natural upgrades are:
 
 Delete the calendar event once one of these is live.
 
+## aicoresap — pending until broker adds x509
+
+The AI Core service (plan `sap-internal`, instance `aicoresap`) currently uses `clientsecret` copied as `AICORE_CLIENT_SECRET` env var on the ava app. When the SM-wide x509 deadline (2027-02-28) was investigated, the broker (`sm-aicore-mlfproduction-*`) was found to **silently return binding-secret regardless of the `credential-type` payload** — so x509 migration is blocked at the broker level, not at ours.
+
+Monitoring strategy until this changes:
+
+```bash
+python3 probe_aicore_x509.py             # exit 0 = still blocked, 10 = UNBLOCKED
+python3 probe_aicore_x509.py --instance some-other-aicore
+```
+
+The probe creates a temporary service-key with `{"credential-type":"X509_GENERATED"}`, inspects whether the returned credentials contain `certificate` + `key`, and deletes the probe. Safe to run any time. `aicore-x509-probe-reminder.ics` is a monthly recurring event starting 2027-01-15 to nudge you to run it.
+
+When the probe eventually returns `exit 10 (UNBLOCKED)`, the migration plan is:
+1. Add a VCAP reader in `shared/config.py` that prefers `VCAP_SERVICES.aicore[0].credentials` when present and falls back to `AICORE_*` env vars.
+2. `cf push ava` with the dual-mode reader (no behaviour change yet).
+3. `cf bind-service ava aicoresap -c '{"credential-type":"X509_GENERATED"}'`, then `cf unset-env ava AICORE_CLIENT_SECRET`, then `cf restart ava`.
+4. Verify logs show `AICORE_* source=VCAP(x509)` and an embedding request succeeds.
+5. Delete the old service-key (`cf delete-service-key aicoresap SVA-20261218b`) and the obsolete env vars.
+6. Add `aicoresap` to `renew_ias_x509.py` (or generalise it) so the 30-day rotation covers both.
+
 ## Rollback
 
 If an app doesn't come back after rebinding to x509, the backup under `creds_backup/<timestamp>-<app>-<svc>-VCAP.json` has the old `VCAP_SERVICES` entry. Recreate the binding manually with the old credential type:
