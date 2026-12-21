@@ -73,9 +73,54 @@ Default payload is `{"credential-type": "x509"}`. Some brokers want a nested str
 
 ## Post-migration — don't forget
 
-- **x509 certs expire in 30 days.** Schedule a rotation job for all x509 bindings well before day 30.
+- **x509 certs expire in 30 days.** See **Periodic cert renewal** below.
 - When all 39 are `status: done`, **wipe `creds_backup/`** (`rm -rf creds_backup/`). Those files are 0600 but still shouldn't live on your laptop longer than the rollback window.
 - For the one non-default plan entitlement (`global-offerings-audit`): decide to keep (renew approval before 28 Feb) or drop (no action — SAP removes entitlement after that date).
+
+## Periodic cert renewal
+
+x509 bindings to IAS carry a 30-day certificate. For the ava subaccount we currently use the **manual-with-reminder** approach:
+
+### Quick usage
+
+```bash
+cd scripts/sm_rotation
+cf login -a https://api.cf.us30.hana.ondemand.com
+
+python3 renew_ias_x509.py                  # dry-run report, exit 1 if renewal needed
+python3 renew_ias_x509.py --apply          # rotate what's due
+python3 renew_ias_x509.py --apply --force  # rotate everything regardless of expiry
+python3 renew_ias_x509.py --threshold-days 15  # widen the "near expiry" window
+python3 renew_ias_x509.py --instance some-other-ias  # different instance
+```
+
+The script:
+1. Queries every app-binding on the target IAS instance via CF API.
+2. Reads each binding's `certificate_expires_at`.
+3. Prints a table showing cert expiry and days remaining per app.
+4. If any cert is within `--threshold-days` (default 10), rotation is proposed.
+5. With `--apply` it rebinds (unbind → wait → bind x509 → wait → restart) each app due for renewal.
+
+Exit codes are cron-friendly: `0` nothing to do, `1` renewal needed but `--apply` not passed, `2` something failed.
+
+### Calendar reminder
+
+`ava-ias-rotation-reminder.ics` — a monthly recurring calendar event that fires on 2027-01-13 (7 days before the current cert expires) and every month after. Import it once into Calendar.app:
+
+```bash
+open ava-ias-rotation-reminder.ics
+```
+
+The event has two alarms: one 12 hours before, one at the event time. The description carries the exact commands to run.
+
+### Replacing with automation later
+
+If you outgrow the manual flow, the natural upgrades are:
+- A GitHub Action on `schedule:` cron that runs `renew_ias_x509.py --apply` with CF credentials as GH Secrets.
+- A SAP BTP Job Scheduler job that calls `renew_ias_x509.py` inside a CF task of the ava app.
+- A `/internal/rotate-ias` endpoint on ava that any external scheduler can poke (needs auth guard).
+
+Delete the calendar event once one of these is live.
 
 ## Rollback
 
