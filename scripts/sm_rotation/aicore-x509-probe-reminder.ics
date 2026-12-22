@@ -1,0 +1,25 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//SVA2.0//aicore x509 probe monitor//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+
+BEGIN:VEVENT
+UID:aicore-x509-probe-monitor@sva2.sap
+DTSTAMP:20261221T154000Z
+DTSTART;VALUE=DATE:20270115
+DTEND;VALUE=DATE:20270116
+SUMMARY:Probe aicoresap for x509 broker support (monthly check)
+DESCRIPTION:The AI Core broker on plan `sap-internal` does not yet return x509 credentials (silently returns binding-secret). Deadline for x509 across all SM plans is 2027-02-28. This monthly probe detects when SAP enables x509 so we can run the full migration (see scripts/sm_rotation/README.md § aicoresap).\n\nSteps:\n  cd ~/Documents/Developer/SAP/SVA2.0/scripts/sm_rotation\n  cf login -a https://api.cf.us30.hana.ondemand.com\n  python3 probe_aicore_x509.py\n\nExit 0 = still blocked (nothing to do, re-check next month).\nExit 10 = UNBLOCKED — run the aicoresap → VCAP migration this month.\n\nDelete this calendar event once aicoresap is migrated to x509 or SAP grants an exception for the sap-internal plan.
+RRULE:FREQ=MONTHLY;INTERVAL=1
+LOCATION:CF org SAP CS&D - SVA_AI, space AI, service instance aicoresap
+CATEGORIES:security,ops,sap-btp,monitoring
+
+BEGIN:VALARM
+TRIGGER:PT0S
+ACTION:DISPLAY
+DESCRIPTION:Run probe_aicore_x509.py — monthly aicore x509 readiness check
+END:VALARM
+
+END:VEVENT
+END:VCALENDAR

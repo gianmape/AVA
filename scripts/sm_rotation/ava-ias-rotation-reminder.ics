@@ -1,0 +1,31 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//SVA2.0//ava-ias cert rotation reminder//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+
+BEGIN:VEVENT
+UID:ava-ias-x509-renewal@sva2.sap
+DTSTAMP:20261221T154000Z
+DTSTART;VALUE=DATE:20270113
+DTEND;VALUE=DATE:20270114
+SUMMARY:Rotate ava-ias x509 cert (7 days before expiry)
+DESCRIPTION:Run the IAS cert renewal before the 30-day cert on ava-ias expires.\n\nSteps:\n  cd ~/Documents/Developer/SAP/SVA2.0/scripts/sm_rotation\n  cf login -a https://api.cf.us30.hana.ondemand.com\n  python3 renew_ias_x509.py              # dry-run report\n  python3 renew_ias_x509.py --apply      # actually rotate\n\nIf the script reports "Nothing to do" the cert is still fresh and this reminder can be dismissed. Otherwise rotation takes ~1 minute per app.\n\nAfter today's event fires it recurs monthly — pick the occurrence whose preceding rotation is closest to expiry. Delete this calendar event if automation replaces the manual script.
+RRULE:FREQ=MONTHLY;INTERVAL=1
+LOCATION:CF org SAP CS&D - SVA_AI, space AI, service instance ava-ias
+CATEGORIES:security,ops,sap-btp
+
+BEGIN:VALARM
+TRIGGER:-PT12H
+ACTION:DISPLAY
+DESCRIPTION:Rotate ava-ias x509 cert tomorrow — run renew_ias_x509.py
+END:VALARM
+
+BEGIN:VALARM
+TRIGGER:PT0S
+ACTION:DISPLAY
+DESCRIPTION:Rotate ava-ias x509 cert now — run renew_ias_x509.py --apply
+END:VALARM
+
+END:VEVENT
+END:VCALENDAR
